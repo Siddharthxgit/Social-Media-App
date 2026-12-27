@@ -1,6 +1,6 @@
 # 📱 Social Media App
 
-A full-stack social media app where people can create an account, share text and photos, and like and comment on each other's posts. Built for the 3W Full Stack Internship Assignment.
+A full-stack social media app where people can create an account, share text and photos, and like and comment on each other's posts.
 
 ## 🔗 Live links
 - **Website:** https://social-media-app-eight-sooty.vercel.app
