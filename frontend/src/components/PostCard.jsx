@@ -1,216 +1,79 @@
-import { useState } from "react";
-import { api } from "../api";
-import { useAuth } from "../context/AuthContext";
+import { useState } from 'react';
+import { api } from '../api';
+import { useAuth } from '../context/AuthContext';
 
 function timeAgo(value) {
   const date = new Date(value);
   const minutes = Math.floor((Date.now() - date) / 60000);
-  const hours = Math.floor(minutes / 60);
-
-  if (minutes < 1) return "Just now";
-  if (minutes < 60)
-    return `${minutes} ${minutes === 1 ? "minute" : "minutes"} ago`;
-  if (hours < 24) return `${hours} ${hours === 1 ? "hour" : "hours"} ago`;
-
-  return date.toLocaleDateString("en-GB", {
-    day: "numeric",
-    month: "long",
-    // show the year only for posts from an earlier year
-    ...(date.getFullYear() !== new Date().getFullYear() && { year: "numeric" }),
-  });
+  if (minutes < 1) return 'Just now';
+  if (minutes < 60) return `${minutes} min ago`;
+  if (minutes < 1440) return `${Math.floor(minutes / 60)} h ago`;
+  return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', ...(date.getFullYear() !== new Date().getFullYear() && { year: 'numeric' }) });
 }
 
-export default function PostCard({ post, onChange, onDelete }) {
+export default function PostCard({ post, onChange, onDelete, onAuth }) {
   const { user } = useAuth();
   const [open, setOpen] = useState(false);
-  const [text, setText] = useState("");
+  const [text, setText] = useState('');
+  const [draft, setDraft] = useState(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const [draft, setDraft] = useState(null); // text being edited, or null
+  const [error, setError] = useState('');
+  const liked = post.likes.some((l) => l.userId === user?.id);
+  const url = `/posts/${post._id}`;
 
-  async function save(e) {
-    e.preventDefault();
-    setBusy(true);
-    setError("");
+  async function send(path, body, method) {
+    setBusy(true); setError('');
     try {
-      onChange(await api(`/posts/${post._id}`, { text: draft }, "PATCH"));
-      setDraft(null);
-    } catch (err) {
-      setError(err.message);
-    }
-    setBusy(false);
-  }
-  const liked = post.likes.some((l) => l.userId === user.id);
-
-  // Sends a change and replaces only this post. `optimistic` shows it at once.
-  async function update(path, body, optimistic) {
-    setBusy(true);
-    setError("");
-    if (optimistic) onChange(optimistic);
-    try {
-      onChange(await api(`/posts/${post._id}/${path}`, body));
+      const data = await api(url + path, body, method);
+      if (method === 'DELETE' && !path) onDelete(post._id);
+      else onChange(data);
       return true;
-    } catch (err) {
-      if (optimistic) onChange(post); // roll back
-      setError(err.message);
-    } finally {
-      setBusy(false);
-    }
+    } catch (err) { setError(err.message); }
+    finally { setBusy(false); }
   }
 
-  const toggleLike = () =>
-    update(
-      "like",
-      {},
-      {
-        ...post,
-        likes: liked
-          ? post.likes.filter((l) => l.userId !== user.id)
-          : [...post.likes, { userId: user.id, username: user.username }],
-      },
-    );
-
-  async function remove(path, question) {
-    if (!window.confirm(question)) return;
-    setBusy(true);
-    setError("");
-    try {
-      const data = await api(`/posts/${post._id}${path}`, undefined, "DELETE");
-      if (path) onChange(data);
-      else onDelete(post._id);
-    } catch (err) {
-      setError(err.message);
-    }
-    setBusy(false);
-  }
-
-  async function comment(e) {
-    e.preventDefault();
-    if (text.trim() && (await update("comments", { text }))) setText("");
-  }
+  const closeMenu = (e) => { e.currentTarget.closest('details').open = false; };
+  // Guests can only scroll: any click on a post asks them to sign in.
+  const guard = user ? undefined : (e) => { e.preventDefault(); e.stopPropagation(); onAuth(); };
 
   return (
-    <article className="card">
+    <article className="card" onClickCapture={guard}>
       <div className="author">
         <span className="avatar">{post.author.username[0].toUpperCase()}</span>
-
-        <div>
-          <strong>{post.author.username}</strong>
-          <small>{timeAgo(post.createdAt)}</small>
-        </div>
-
-        {post.author.userId === user.id && (
-          <details
-            className="menu"
-            onBlur={(e) => {
-              if (!e.currentTarget.contains(e.relatedTarget))
-                e.currentTarget.open = false;
-            }}
-          >
+        <div><strong>{post.author.username}</strong><small>{timeAgo(post.createdAt)}</small></div>
+        {post.author.userId === user?.id && (
+          <details className="menu" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) e.currentTarget.open = false; }}>
             <summary aria-label="Post options">⋮</summary>
             <div className="menu-list">
-              <button
-                onClick={(e) => {
-                  e.currentTarget.closest("details").open = false;
-                  setDraft(post.text);
-                }}
-              >
-                Edit post
-              </button>
-              <button
-                className="delete"
-                disabled={busy}
-                onClick={(e) => {
-                  e.currentTarget.closest("details").open = false;
-                  remove("", "Delete this post?");
-                }}
-              >
-                Delete post
-              </button>
+              <button onClick={(e) => { closeMenu(e); setDraft(post.text); }}>Edit post</button>
+              <button className="delete" onClick={(e) => { closeMenu(e); if (window.confirm('Delete this post?')) send('', undefined, 'DELETE'); }}>Delete post</button>
             </div>
           </details>
         )}
       </div>
-      {draft === null ? (
-        post.text && <p>{post.text}</p>
-      ) : (
-        <form onSubmit={save}>
-          <textarea
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            maxLength="2000"
-            rows="3"
-            aria-label="Edit post text"
-            autoFocus
-          />
-          <div className="row">
-            <button
-              type="button"
-              onClick={() => {
-                setDraft(null);
-                setError("");
-              }}
-            >
-              Cancel
-            </button>
-            <button className="primary" disabled={busy}>
-              Save
-            </button>
-          </div>
+      {draft === null ? post.text && <p>{post.text}</p> : (
+        <form onSubmit={async (e) => { e.preventDefault(); if (await send('', { text: draft }, 'PATCH')) setDraft(null); }}>
+          <textarea value={draft} onChange={(e) => setDraft(e.target.value)} maxLength="2000" rows="3" aria-label="Edit post text" autoFocus />
+          <div className="row"><button type="button" onClick={() => setDraft(null)}>Cancel</button><button className="primary" disabled={busy}>Save</button></div>
         </form>
       )}
-      {post.image && (
-        <img
-          src={post.image}
-          alt={`Posted by ${post.author.username}`}
-          loading="lazy"
-        />
-      )}
-      {post.likes.length > 0 && (
-        <small>Liked by {post.likes.map((l) => l.username).join(", ")}</small>
-      )}
+      {post.image && <img src={post.image} alt={`Posted by ${post.author.username}`} loading="lazy" />}
+      {post.likes.length > 0 && <small>Liked by {post.likes.map((l) => l.username).join(', ')}</small>}
       <div className="row actions">
-        <button
-          className={liked ? "liked" : ""}
-          aria-pressed={liked}
-          disabled={busy}
-          onClick={toggleLike}
-        >
-          ♥ {post.likes.length} Like
-        </button>
-        <button aria-expanded={open} onClick={() => setOpen(!open)}>
-          💬 {post.comments.length} Comment
-        </button>
+        <button className={liked ? 'liked' : ''} aria-pressed={liked} disabled={busy} onClick={() => send('/like', {})}>♥ {post.likes.length} Like</button>
+        <button aria-expanded={open} onClick={() => setOpen(!open)}>💬 {post.comments.length} Comment</button>
       </div>
       {error && <p className="error">{error}</p>}
-      {open && (
+      {open && user && (
         <>
           {post.comments.map((c) => (
-            <p key={c._id} className="comment">
-              <strong>{c.username}</strong> {c.text}
-              {c.userId === user.id && (
-                <button
-                  className="delete"
-                  disabled={busy}
-                  onClick={() =>
-                    remove(`/comments/${c._id}`, "Delete this comment?")
-                  }
-                >
-                  Delete
-                </button>
-              )}
+            <p key={c._id} className="comment"><strong>{c.username}</strong> {c.text}
+              {c.userId === user.id && <button className="delete" onClick={() => window.confirm('Delete this comment?') && send(`/comments/${c._id}`, undefined, 'DELETE')}>Delete</button>}
             </p>
           ))}
-          <form className="row" onSubmit={comment}>
-            <input
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              placeholder="Write a comment"
-              maxLength="500"
-            />
-            <button className="primary" disabled={busy || !text.trim()}>
-              Send
-            </button>
+          <form className="row" onSubmit={async (e) => { e.preventDefault(); if (text.trim() && (await send('/comments', { text }))) setText(''); }}>
+            <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Write a comment" maxLength="500" />
+            <button className="primary" disabled={busy || !text.trim()}>Send</button>
           </form>
         </>
       )}
